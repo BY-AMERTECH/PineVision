@@ -7,6 +7,7 @@ was started manually), we reuse it without spawning a duplicate process.
 """
 
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -22,7 +23,11 @@ _proc  = None   # subprocess.Popen we launched, or None
 _MEDIAMTX_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', '..', 'mediamtx')
 )
-_MEDIAMTX_EXE = os.path.join(_MEDIAMTX_DIR, 'mediamtx.exe')
+_MEDIAMTX_DEFAULT = os.path.join(
+    _MEDIAMTX_DIR,
+    'mediamtx.exe' if os.name == 'nt' else 'mediamtx',
+)
+_MEDIAMTX_EXE = os.environ.get('MEDIAMTX_PATH') or shutil.which('mediamtx') or _MEDIAMTX_DEFAULT
 _MEDIAMTX_YML = os.path.join(_MEDIAMTX_DIR, 'mediamtx.yml')
 _CONTROL_URL  = 'http://localhost:9997/v3/paths/list'
 _STARTUP_SECS = 6   # max seconds to wait for API after launch

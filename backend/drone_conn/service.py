@@ -3,7 +3,10 @@ Stream connection service.
 Validates RTMP URLs, queries MediaMTX, and constructs HLS playback URLs.
 """
 
+import os
 import re
+from urllib.parse import quote
+
 import requests
 from . import mediamtx
 
@@ -71,7 +74,15 @@ def connect(rtmp_url: str) -> dict:
             'message': 'Drone is not streaming yet. Start the live stream in DJI Fly first.',
         }
 
-    hls_url = f'http://{parsed["host"]}:8888/{parsed["stream_path"]}/index.m3u8'
+    # In the cloud, PINEVISION_PUBLIC_BASE_URL is the backend's public HTTPS
+    # address. The browser plays HLS through the /api/drone/media/ proxy.
+    # Locally the variable is empty, so the direct MediaMTX URL is used.
+    public_base = os.environ.get('PINEVISION_PUBLIC_BASE_URL', '').rstrip('/')
+    if public_base:
+        encoded_path = quote(parsed['stream_path'], safe='/')
+        hls_url = f'{public_base}/api/drone/media/{encoded_path}/index.m3u8'
+    else:
+        hls_url = f'http://{parsed["host"]}:8888/{parsed["stream_path"]}/index.m3u8'
     return {
         'ok':      True,
         'hls_url': hls_url,

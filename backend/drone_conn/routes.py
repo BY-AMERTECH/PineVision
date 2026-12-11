@@ -6,10 +6,13 @@ Exposes the drone stream connection and health-check endpoints.
 import json
 import logging
 import os
+import posixpath
 import re
 import tempfile
+from urllib.parse import quote, unquote, urlsplit
 
-from flask import Blueprint, request, jsonify, send_file
+import requests
+from flask import Blueprint, request, jsonify, send_file, Response, url_for
 from werkzeug.utils import secure_filename
 from . import service
 from .detection import get_detector, ScanInProgressError
@@ -18,6 +21,81 @@ from .firebase_client import _UPLOADS_DIR
 log = logging.getLogger(__name__)
 
 drone_bp = Blueprint('drone', __name__, url_prefix='/api/drone')
+
+
+@drone_bp.route('/media/<path:media_path>', methods=['GET'])
+def media_proxy(media_path):
+    """Proxy MediaMTX HLS over the backend's HTTPS origin for Vercel clients."""
+    media_path = posixpath.normpath(unquote(media_path)).lstrip('/')
+    if media_path == '..' or media_path.startswith('../'):
+        return jsonify({'ok': False, 'message': 'Invalid media path'}), 400
+
+    upstream_url = f'http://127.0.0.1:8888/{quote(media_path, safe="/")}'
+    upstream = None
+    try:
+        upstream = requests.get(
+            upstream_url,
+            params=request.args,
+            stream=True,
+            timeout=(3, 20),
+        )
+    except requests.RequestException:
+        log.exception('MediaMTX HLS proxy request failed')
+        return jsonify({'ok': False, 'message': 'Live stream is unavailable'}), 502
+
+    content_type = upstream.headers.get('Content-Type', 'application/octet-stream')
+    if 'mpegurl' in content_type.lower() or media_path.endswith('.m3u8'):
+        body = upstream.content.decode('utf-8', errors='replace')
+        upstream.close()
+        parent = posixpath.dirname(media_path)
+
+        def rewrite_uri(uri):
+            parts = urlsplit(uri)
+            if parts.scheme or parts.netloc:
+                try:
+                    upstream_port = parts.port
+                except ValueError:
+                    return uri
+                if upstream_port != 8888 and parts.hostname not in ('localhost', '127.0.0.1'):
+                    return uri
+            if parts.scheme or parts.netloc or parts.path.startswith('/'):
+                target = parts.path.lstrip('/')
+            else:
+                target = posixpath.join(parent, parts.path)
+            target = posixpath.normpath(unquote(target)).lstrip('/')
+            if target == '..' or target.startswith('../'):
+                return uri
+            rewritten = url_for('drone.media_proxy', media_path=target)
+            if parts.query:
+                rewritten += f'?{parts.query}'
+            return rewritten
+
+        lines = []
+        for line in body.splitlines():
+            if line and not line.startswith('#'):
+                line = rewrite_uri(line)
+            else:
+                line = re.sub(
+                    r'URI="([^"]+)"',
+                    lambda match: f'URI="{rewrite_uri(match.group(1))}"',
+                    line,
+                )
+            lines.append(line)
+        response = Response(
+            '\n'.join(lines) + '\n',
+            status=upstream.status_code,
+            content_type=content_type,
+        )
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+
+    def stream_body():
+        try:
+            yield from upstream.iter_content(chunk_size=64 * 1024)
+        finally:
+            upstream.close()
+
+    return Response(stream_body(), status=upstream.status_code, content_type=content_type)
 
 
 @drone_bp.route('/prepare', methods=['POST'])
@@ -46,7 +124,7 @@ def prepare():
     # Step 2 — detect local IPv4s (all interfaces so user can pick the right one)
     log.info('Prepare: detecting local IPv4s...')
     all_ips = network.get_all_local_ipv4s()
-    ip      = all_ips[0]   # primary / best-guess
+    ip      = os.environ.get('PINEVISION_RTMP_HOST') or all_ips[0]   # public ingress host in cloud
 
     # Step 3 — build RTMP URL
     rtmp_url = f'rtmp://{ip}:1935/pinevision_scan'
@@ -144,6 +222,15 @@ def start_detection():
             'error': 'missing_hls_url',
             'message': 'hls_url is required'
         }), 400
+
+    # Browser playback uses the HTTPS HLS proxy. Detection runs in this same
+    # container, so read MediaMTX directly instead of looping through ingress.
+    public_base = os.environ.get('PINEVISION_PUBLIC_BASE_URL', '').rstrip('/')
+    media_prefix = f'{public_base}/api/drone/media/' if public_base else ''
+    if media_prefix and hls_url.startswith(media_prefix):
+        media_path = hls_url[len(media_prefix):]
+        if media_path.endswith('/index.m3u8'):
+            hls_url = f'http://127.0.0.1:8888/{media_path}'
     
     if not block_id:
         return jsonify({

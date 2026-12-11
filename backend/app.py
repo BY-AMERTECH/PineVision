@@ -13,6 +13,7 @@ if hasattr(sys.stdout, 'reconfigure'):
 if hasattr(sys.stderr, 'reconfigure'):
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
+import json
 import os
 from flask import Flask, send_from_directory, abort, request, jsonify
 from flask_cors import CORS
@@ -145,7 +146,11 @@ app.register_blueprint(drone_bp)
 # ═══════════════════════════════════════════════════════════════════════
 
 try:
-    cred = credentials.Certificate('serviceAccountKey.json')
+    raw = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON")
+    if raw:
+        cred = credentials.Certificate(json.loads(raw))
+    else:
+        cred = credentials.Certificate("serviceAccountKey.json")
     firebase_admin.initialize_app(cred)
     db = firestore.client()
     print("✅ Firebase connected successfully!")

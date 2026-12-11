@@ -3,6 +3,7 @@ Real-time pineapple detection with YOLO + DeepSORT tracking.
 Prevents duplicate counting and updates Firebase in real-time.
 """
 
+import os
 import torch
 import cv2
 import numpy as np
@@ -1481,7 +1482,7 @@ def get_detector(model_path: str = None) -> PineappleDetector:
     if _detector is None:
         if model_path is None:
             # Default path
-            model_path = Path(__file__).parent.parent / 'best.pt'
+            model_path = os.environ.get('PINEVISION_MODEL_PATH') or (Path(__file__).parent.parent / 'best.pt')
         
         _detector = PineappleDetector(str(model_path))
     
