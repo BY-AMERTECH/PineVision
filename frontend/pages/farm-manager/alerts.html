@@ -1074,8 +1074,7 @@
 
         loadBlocksForAlerts().then(function () {
           alertsUnsub = db.collection("alerts")
-            .orderBy("timestamp", "desc")
-            .limit(200)
+            .where("userId", "==", auth.getSession().uid)
             .onSnapshot(
               function (snapshot) {
                 SECURITY_ALERTS = snapshot.docs.map(mapAlert);

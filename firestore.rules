@@ -1,12 +1,39 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function recoveryReady() {
+      return request.auth != null
+        && (!exists(/databases/$(database)/documents/password_recovery/$(request.auth.uid))
+            || (get(/databases/$(database)/documents/password_recovery/$(request.auth.uid)).data.get('mustChangePassword', false) == false
+                && get(/databases/$(database)/documents/password_recovery/$(request.auth.uid)).data.get('operationUntil', 0) <= request.time.toMillis() / 1000));
+    }
+    function hasRole(role) {
+      return request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role;
+    }
+    function createdAccount(userId) {
+      return userId is string && userId != ''
+        && get(/databases/$(database)/documents/users/$(userId)).data.get('createdBy', '') == request.auth.uid;
+    }
+
+    // Private recovery hashes, leases and rate limits are backend-owned.
+    match /password_recovery/{userId} {
+      allow read, write: if false;
+    }
+    match /password_recovery_limits/{emailHash} {
+      allow read, write: if false;
+    }
+
     // Users collection
     match /users/{userId} {
       allow read: if true;  // Anyone can read (for username lookup)
-      allow create: if request.auth != null;  // Authenticated users can create
-      allow update: if request.auth != null;  // Authenticated users can update
-      allow delete: if request.auth != null;  // Authenticated users can delete
+      // Creation/deletion and authority fields are managed by authenticated backend routes.
+      allow create, delete: if false;
+      allow update: if recoveryReady() && request.auth.uid == userId
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'uid', 'role', 'status', 'permissions', 'createdBy', 'createdAt',
+          'mustChangePassword', 'temporaryPasswordExpiresAt'
+        ]);
     }
 
 
@@ -20,59 +47,72 @@ service cloud.firestore {
 
     // Activity logs collection
     match /activity_logs/{logId} {
-      allow read: if request.auth != null;  // Logged-in users can read
+      allow read: if recoveryReady()
+        && (hasRole('admin')
+            || (hasRole('farm_manager') && (resource.data.get('userId', '') == request.auth.uid
+                || createdAccount(resource.data.get('userId', ''))))
+            || (hasRole('client') && resource.data.get('userId', '') == request.auth.uid));
       allow create: if true;  // Anyone can create (for login logging)
     }
     
     // Alerts collection - NEW
     match /alerts/{alertId} {
-      allow read: if request.auth != null;  // Logged-in users can read alerts
-      allow create: if true;  // Anyone can create (for failed login alerts)
-      allow update: if request.auth != null;  // Authenticated users can update (mark as resolved)
-      allow delete: if request.auth != null;  // Authenticated users can delete
+      allow read: if request.auth != null
+        && (resource.data.get('userId', '') == request.auth.uid
+            || (recoveryReady() && (hasRole('admin') || resource.data.get('passwordRecoveryEvent', false) == false)));
+      // Existing failed-login logging stays available; recovery events are server-generated.
+      allow create: if !request.resource.data.keys().hasAny(['passwordRecoveryEvent', 'recipientIds']);
+      allow update: if recoveryReady()
+        && ((!resource.data.keys().hasAny(['passwordRecoveryEvent', 'recipientIds'])
+             && !request.resource.data.keys().hasAny(['passwordRecoveryEvent', 'recipientIds']))
+            || ((resource.data.get('userId', '') == request.auth.uid || hasRole('admin'))
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolved', 'resolvedAt', 'resolvedBy', 'updatedAt'])));
+      allow delete: if recoveryReady()
+        && (resource.data.get('passwordRecoveryEvent', false) == false
+            || resource.data.get('userId', '') == request.auth.uid || hasRole('admin'));
     }
     
     match /blocks/{blockId} {
       function isAdminOrFarmManager() {
-        return request.auth != null
+        return recoveryReady()
           && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'farm_manager'];
       }
-      allow read: if request.auth != null
+      allow read: if recoveryReady()
                   && (resource.data.userId == request.auth.uid || isAdminOrFarmManager());
-      allow create: if request.auth != null
+      allow create: if recoveryReady()
                     && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted == false)
                     && (!('deletedAt' in request.resource.data) || request.resource.data.deletedAt == null);
       // Archive metadata is changed only through the client-role API (Admin SDK).
-      allow update: if request.auth != null
+      allow update: if recoveryReady()
                     && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isDeleted', 'deletedAt']);
       allow delete: if false;
    }
 
       // Scans collection - ADD THIS NEW SECTION
     match /scans/{scanId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+      allow read: if recoveryReady();
+      allow write: if recoveryReady();
    }
    
     match /monitoring_alerts/{alertId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update: if request.auth != null;
-      allow delete: if request.auth != null;
+      allow read: if recoveryReady();
+      allow create: if recoveryReady();
+      allow update: if recoveryReady();
+      allow delete: if recoveryReady();
    }
    
     match /missions/{missionId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update: if request.auth != null;
-      allow delete: if request.auth != null;
+      allow read: if recoveryReady();
+      allow create: if recoveryReady();
+      allow update: if recoveryReady();
+      allow delete: if recoveryReady();
     }
 
     match /cropCycles/{cycleId} {
-       allow read: if request.auth != null
+       allow read: if recoveryReady()
               && resource.data.userId == request.auth.uid;
 
-       allow create: if request.auth != null
+       allow create: if recoveryReady()
               && request.resource.data.userId == request.auth.uid
               && request.resource.data.blockId is string
               && request.resource.data.status in ['active', 'completed']
@@ -83,7 +123,7 @@ service cloud.firestore {
                    /databases/$(database)/documents/blocks/$(request.resource.data.blockId)
                  ).data.userId == request.auth.uid;
 
-       allow update: if request.auth != null
+       allow update: if recoveryReady()
                 && resource.data.userId == request.auth.uid
                 && request.resource.data.userId == resource.data.userId
                 && request.resource.data.blockId == resource.data.blockId;

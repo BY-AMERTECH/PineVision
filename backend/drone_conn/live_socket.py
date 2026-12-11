@@ -14,7 +14,7 @@ _latest_frames: Dict[str, dict] = {}
 _state_lock = threading.Lock()
 
 
-def init_live_socket(app):
+def init_live_socket(app, account_access=None):
     """Attach Socket.IO to Flask and register authenticated scan events."""
     socketio.init_app(app)
 
@@ -25,7 +25,9 @@ def init_live_socket(app):
             return False
 
         try:
-            decoded = auth.verify_id_token(token)
+            decoded = auth.verify_id_token(token, check_revoked=True)
+            if account_access and not account_access(decoded['uid']):
+                return False
         except Exception:
             return False
 
@@ -48,6 +50,8 @@ def init_live_socket(app):
             uid = _connected_users.get(request.sid)
         if not uid:
             return {'ok': False, 'error': 'unauthenticated'}
+        if account_access and not account_access(uid):
+            return {'ok': False, 'error': 'password_change_required'}
 
         try:
             # A socket may join only the live scan created for its Firebase UID.
@@ -70,6 +74,14 @@ def init_live_socket(app):
             emit('live_detections', latest)
 
         return {'ok': True}
+
+
+def disconnect_live_user(uid: str) -> None:
+    """Close existing live connections when a password is replaced by recovery."""
+    with _state_lock:
+        sessions = [sid for sid, user in _connected_users.items() if user == uid]
+    for sid in sessions:
+        socketio.server.disconnect(sid)
 
 
 def emit_live_detections(scan_id: str, frame: dict) -> None:

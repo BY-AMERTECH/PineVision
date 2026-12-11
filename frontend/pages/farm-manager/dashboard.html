@@ -1021,17 +1021,12 @@
             firebase.firestore().collection("users").limit(50).get(),
 
             // [1] recent activity logs
-            firebase.firestore()
-              .collection("activity_logs")
-              .orderBy("timestamp", "desc")
-              .limit(10)
-              .get(),
+            auth.getManagedActivitySnapshot(10),
 
             // [2] most-recent alerts for the alerts panel
             firebase.firestore()
               .collection("alerts")
-              .orderBy("timestamp", "desc")
-              .limit(6)
+              .where("userId", "==", auth.getSession().uid)
               .get(),
 
             // [3] scans (all client accounts) — powers Total Scans and the
@@ -1045,7 +1040,13 @@
 
           var usersSnap        = results[0];
           var logsSnap         = results[1];
-          var recentAlertsSnap = results[2];
+          const recentAlertDocs = results[2].docs.slice().sort(function (a, b) {
+            return (b.data().timestamp?.toMillis?.() || 0) - (a.data().timestamp?.toMillis?.() || 0);
+          }).slice(0, 6);
+          var recentAlertsSnap = {
+            docs: recentAlertDocs, size: recentAlertDocs.length, empty: recentAlertDocs.length === 0,
+            forEach: function (callback) { recentAlertDocs.forEach(callback); }
+          };
           var scansSnap        = results[3];
 
           // ── Process users — Farm Managers never see Super Admin accounts ─────────────────────────

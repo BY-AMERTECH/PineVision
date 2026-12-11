@@ -122,13 +122,28 @@ Windows consoles that fail on emoji (`UnicodeEncodeError ... charmap`), set
 - Frontend has no package manager; Bootstrap 5 is vendored. `scripts/` is a
   standalone Node utility (`migrate-user-ids.js`, backfills `userId`); not part
   of the app.
-- Config is file-based. `python-dotenv` is listed but no `load_dotenv` call exists
-  in `backend/*.py` or `backend/drone_conn/*.py`, so no `.env` is needed.
+- Temporary-password recovery reads SMTP settings from backend environment
+  variables or `backend/.env`; see `backend/PASSWORD_RECOVERY.md`. Other Firebase
+  initialization remains file-based. Recovery uses existing alerts/activity logs
+  and private recovery state to enforce expiry and the dashboard password gate.
+  Accounts created by Farm Managers also receive a welcome email containing their
+  username and manager-entered temporary password, and use the same first-login
+  password-change gate for both Field Operators and Farm Managers.
+  New managed profiles record the verified creator in `createdBy`. Farm Manager
+  log views show the manager's own activity plus their created accounts through
+  the ownership-filtered `/api/fm/activity-logs` endpoint; accounts
+  without a creator are not assigned automatically. Account notifications target
+  only their affected user. A backend scheduled task checks every minute for
+  temporary passwords expiring within five minutes; see
+  `backend/ACCOUNT_NOTIFICATIONS.md` for deployment and verification details.
   Firebase project: `pinevision-632aa` (per `SETUP_INSTRUCTIONS.md`).
 - Flask runs `debug=True` on `0.0.0.0:5000`, hardcoded.
 - `firestore.rules`: any authenticated user can read/write `blocks`, `scans`,
   `monitoring_alerts`, `missions`, and `users` (except `users` read is public, for
   username lookup); `activity_logs` and `alerts` allow unauthenticated `create`;
+  temporary-password recovery additionally gates business access and protects its
+  user flags and private state. Recovery alerts are server-generated and scoped
+  to recipients; the existing activity-log viewers are unchanged.
 
 Scheduled Scan scheduling and its application reads/writes have been removed; existing Firestore records are retained and were not deleted.
 

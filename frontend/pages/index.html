@@ -140,14 +140,14 @@
     <dialog id="forgot-password-dialog" class="forgot-dialog" aria-labelledby="forgot-password-title">
       <form id="forgot-password-form" class="forgot-dialog-form">
         <h2 id="forgot-password-title" class="login-card-title">Reset your password</h2>
-        <p class="forgot-dialog-description">Enter your username or email and we’ll send a reset link if an account matches.</p>
-        <label class="form-label" for="forgot-password-identifier">Username or email</label>
-        <input id="forgot-password-identifier" class="form-input" type="text" autocomplete="username" required>
+        <p class="forgot-dialog-description">Enter your registered email. If it belongs to a Farm Manager or Field Operator, we will email a temporary password valid for 20 minutes.</p>
+        <label class="form-label" for="forgot-password-identifier">Registered email</label>
+        <input id="forgot-password-identifier" class="form-input" type="email" autocomplete="email" maxlength="254" required>
         <p id="forgot-password-status" class="forgot-dialog-status" role="status" aria-live="polite"></p>
         <div class="forgot-dialog-actions">
           <button type="button" id="forgot-password-cancel" class="forgot-dialog-cancel">Cancel</button>
           <button type="button" id="forgot-password-done" class="forgot-dialog-cancel" hidden>Done</button>
-          <button type="submit" id="forgot-password-submit" class="forgot-dialog-submit">Send reset link</button>
+          <button type="submit" id="forgot-password-submit" class="forgot-dialog-submit">Send temporary password</button>
         </div>
       </form>
     </dialog>
@@ -181,11 +181,11 @@
       var tabs          = document.querySelectorAll(".login-tab");
       var selectedRole  = "client";
 
-      formOptions.removeChild(forgotLink);
+
 
       forgotLink.addEventListener("click", function (event) {
         event.preventDefault();
-        forgotInput.value = usernameInput.value.trim();
+        forgotInput.value = usernameInput.value.includes('@') ? usernameInput.value.trim() : '';
         forgotStatus.textContent = "";
         forgotDone.hidden = true;
         forgotSubmit.hidden = false;
@@ -208,7 +208,7 @@
         if (!identifier) return;
 
         forgotSubmit.disabled = true;
-        forgotStatus.textContent = "Sending reset link…";
+        forgotStatus.textContent = "Sending temporary password…";
         try {
           forgotStatus.textContent = await auth.requestPasswordReset(identifier);
           forgotDone.hidden = false;
@@ -246,11 +246,6 @@
           tab.classList.add("active");
           tab.setAttribute("aria-selected", "true");
           selectedRole = tab.dataset.role;
-          if (selectedRole === "client") {
-            if (forgotLink.parentNode) formOptions.removeChild(forgotLink);
-          } else if (!forgotLink.parentNode) {
-            formOptions.appendChild(forgotLink);
-          }
           usernameInput.placeholder = ROLE_PLACEHOLDERS[selectedRole] || "Enter your username";
           btnSuperAdmin.classList.remove("admin-active");
         });
@@ -262,7 +257,6 @@
         if (selectedRole === "admin") {
           // Deactivate — switch back to client
           selectedRole = "client";
-          if (forgotLink.parentNode) formOptions.removeChild(forgotLink);
           tabs.forEach(function (t) { t.classList.remove("active"); t.setAttribute("aria-selected", "false"); });
           document.getElementById("tab-client").classList.add("active");
           document.getElementById("tab-client").setAttribute("aria-selected", "true");

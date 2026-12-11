@@ -1117,13 +1117,7 @@
         try {
           console.log("📥 Loading activity logs from Firebase...");
 
-          // Fetch all activity logs from Firestore
-          const logsSnapshot = await firebase
-            .firestore()
-            .collection("activity_logs")
-            .orderBy("timestamp", "desc")
-            .limit(100)
-            .get();
+          const logsSnapshot = await auth.getManagedActivitySnapshot(100);
 
           EXTENDED_LOGS = [];
           var idCounter = 1;

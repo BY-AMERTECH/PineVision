@@ -1139,21 +1139,11 @@
         try {
           console.log("📥 Loading activity logs from Firebase...");
 
-          // Fetch all activity logs from Firestore
-          const logsSnapshot = await firebase
-            .firestore()
-            .collection("activity_logs")
-            .orderBy("timestamp", "desc")
-            .limit(50)
-            .get();
+          const logsSnapshot = await auth.getManagedActivitySnapshot(50);
 
           // Session status must use the complete login/logout history rather
           // than only the 50 rows shown in the recent activity window.
-          const sessionSnapshot = await firebase
-            .firestore()
-            .collection("activity_logs")
-            .where("action", "in", ["login", "logout"])
-            .get();
+          const sessionSnapshot = await auth.getManagedActivitySnapshot(50, true);
           SESSION_LOGS = [];
           sessionSnapshot.forEach(function (doc) {
             const data = doc.data();

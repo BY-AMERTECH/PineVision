@@ -13,11 +13,12 @@ const app = (function() {
     /**
      * Initialize application on page load
      */
-    function init() {
+    async function init() {
         // Check authentication first
         if (!auth.checkAuth()) {
             return; // Will redirect to login
         }
+        if (!await auth.enforcePasswordRecovery()) return;
 
         // Initialize settings (theme & font size)
         utils.initializeSettings();
@@ -332,13 +333,13 @@ const app = (function() {
 
     function renderAccountAvatar(element, initials, url) {
         element.textContent = '';
-        if (!url) {
-            element.textContent = initials;
-            return;
-        }
         const image = document.createElement('img');
         image.alt = '';
-        image.src = url;
+        image.src = url || '/frontend/assets/images/pinevision-transparent-logo.svg';
+        if (!url) {
+            image.style.objectFit = 'contain';
+            image.style.padding = '4px';
+        }
         image.onerror = function () {
             image.remove();
             element.textContent = initials;

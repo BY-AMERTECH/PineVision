@@ -72,6 +72,7 @@ var auth = (function () {
             role: user.role,
             fullName: user.fullName,
             username: user.username,
+            mustChangePassword: !!user.mustChangePassword,
             loginTime: new Date().toISOString(),
         };
 
@@ -131,6 +132,10 @@ var auth = (function () {
         const session = getSession();
         if (!session) {
             window.location.href = "/index.html";
+            return false;
+        }
+        if (session.mustChangePassword && !window.location.pathname.endsWith('/dashboard.html')) {
+            redirectToDashboard(session.role);
             return false;
         }
         return true;
@@ -268,10 +273,19 @@ var auth = (function () {
             };
 
             // Save session
+            if (user.role === 'client' || user.role === 'farm_manager') {
+                const recovery = await recoveryRequest('/api/auth/password-recovery/session', {}, 'POST');
+                user.mustChangePassword = recovery.mustChangePassword;
+            }
             saveSession(user, remember);
 
-            // lastLogin update and activity log are independent — run in parallel
-            try {
+            if (user.mustChangePassword) {
+                redirectToDashboard(user.role);
+                return;
+            }
+
+            // Managed-role sign-ins are logged and notified once by the authenticated backend.
+            if (user.role === 'admin') try {
                 await Promise.all([
                     db.collection("users").doc(firebaseUser.uid).update({
                         lastLogin: firebase.firestore.FieldValue.serverTimestamp()
@@ -298,6 +312,14 @@ var auth = (function () {
 
         } catch (error) {
             setLoading(false);
+
+            if (error.code && error.code.startsWith('recovery/')) {
+                await firebaseAuth.signOut();
+                sessionStorage.removeItem(SESSION_KEY);
+                localStorage.removeItem(REMEMBER_KEY);
+                showError(error.message);
+                return;
+            }
 
             // ⭐ LOG FAILED LOGIN ATTEMPT ⭐
             // Track attempts in sessionStorage — no Firestore read needed
@@ -361,15 +383,100 @@ var auth = (function () {
         }
     }
 
-    async function requestPasswordReset(identifier) {
-        const response = await fetch(`${window.PINEVISION_API_BASE || ''}/api/auth/password-reset`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ identifier: identifier })
+    async function requestPasswordReset(email) {
+        return (await recoveryRequest('/api/auth/password-reset', {email: email})).message;
+    }
+
+    function firebaseUserReady() {
+        return new Promise(function (resolve) {
+            const stop = firebaseAuth.onAuthStateChanged(function (user) { stop(); resolve(user); });
         });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Password reset is temporarily unavailable');
-        return result.message;
+    }
+
+    let configReady;
+    async function recoveryRequest(path, body, method) {
+        if (window.PINEVISION_API_BASE === undefined) {
+            if (!configReady) configReady = new Promise(function (resolve, reject) {
+                const script = document.createElement('script');
+                script.src = '/js/backend-config.js';
+                script.onload = resolve;
+                script.onerror = () => reject(new Error('Could not load backend configuration.'));
+                document.head.appendChild(script);
+            });
+            try { await configReady; }
+            catch (error) { error.code = 'recovery/configuration'; throw error; }
+        }
+        const headers = {'Content-Type': 'application/json'};
+        if (path !== '/api/auth/password-reset') {
+            const user = await firebaseUserReady();
+            if (!user) {
+                const error = new Error('Please sign in again.'); error.code = 'recovery/unauthenticated'; throw error;
+            }
+            headers.Authorization = 'Bearer ' + await user.getIdToken();
+        }
+        let response;
+        try {
+            response = await fetch((window.PINEVISION_API_BASE || '') + path, {
+                method: method || 'POST', headers, body: body == null ? undefined : JSON.stringify(body)
+            });
+        } catch (cause) {
+            const error = new Error('Cannot reach the backend. For local testing, start Flask and open http://localhost:5000.');
+            error.code = 'recovery/unreachable'; throw error;
+        }
+        const result = await response.json().catch(() => ({error: 'The password recovery API is unavailable. Restart the updated Flask backend.'}));
+        if (!response.ok) {
+            const error = new Error(result.error || 'Password recovery is temporarily unavailable.');
+            error.code = 'recovery/' + (result.code || response.status); throw error;
+        }
+        return result;
+    }
+
+    function updateRecoverySession(required) {
+        const session = getSession();
+        if (session) saveSession(Object.assign(session, {mustChangePassword: required}), !!localStorage.getItem(REMEMBER_KEY));
+    }
+
+    let recoveryUiReady;
+    async function enforcePasswordRecovery() {
+        const session = getSession();
+        if (!session || !['client', 'farm_manager'].includes(session.role)) return true;
+        const shell = Array.from(document.body.children).filter(el => el.tagName !== 'SCRIPT');
+        const inertValues = shell.map(el => el.inert);
+        shell.forEach(el => { el.inert = true; });
+        let allowed = false;
+        try {
+            if (!recoveryUiReady) recoveryUiReady = new Promise(function (resolve, reject) {
+                const script = document.createElement('script');
+                script.src = '/js/password-recovery.js';
+                script.onload = resolve;
+                script.onerror = () => reject(new Error('Could not load password recovery. Please reload.'));
+                document.body.appendChild(script);
+            });
+            await recoveryUiReady;
+            allowed = await window.passwordRecovery.initialize();
+            return allowed;
+        } catch (error) {
+            const panel = document.createElement('div');
+            panel.className = 'modal d-block';
+            panel.setAttribute('role', 'alert');
+            const content = document.createElement('div'); content.className = 'modal-dialog modal-dialog-centered';
+            const message = document.createElement('div'); message.className = 'modal-content p-4';
+            message.textContent = 'Could not load password recovery. Reload the page before continuing.';
+            const retry = document.createElement('button'); retry.className = 'btn btn-primary mt-3';
+            retry.textContent = 'Reload'; retry.onclick = () => location.reload();
+            message.appendChild(retry); content.appendChild(message); panel.appendChild(content); document.body.appendChild(panel);
+            return false;
+        } finally {
+            if (allowed) shell.forEach((el, i) => { el.inert = inertValues[i]; });
+        }
+    }
+
+    async function authenticatedFetch(url, options) {
+        const user = await firebaseUserReady();
+        if (!user) throw new Error('Please sign in again.');
+        const headers = new Headers(options && options.headers);
+        headers.set('Authorization', 'Bearer ' + await user.getIdToken());
+        return fetch(url, Object.assign({}, options, {headers}));
     }
 
     /**
@@ -441,10 +548,24 @@ var auth = (function () {
         }
     }
 
+    async function getManagedActivitySnapshot(limit, sessions = false) {
+        const response = await recoveryRequest('/api/fm/activity-logs?limit=' + limit + (sessions ? '&sessions=1' : ''), null, 'GET');
+        const docs = response.logs.map(entry => ({
+            id: entry.id,
+            data: () => ({...entry, timestamp: entry.timestamp ? {toDate: () => new Date(entry.timestamp)} : null})
+        }));
+        return {docs, empty: docs.length === 0, size: docs.length, forEach: callback => docs.forEach(callback)};
+    }
+
     // Public API
     return {
         login: login,
         requestPasswordReset: requestPasswordReset,
+        recoveryRequest: recoveryRequest,
+        getManagedActivitySnapshot: getManagedActivitySnapshot,
+        enforcePasswordRecovery: enforcePasswordRecovery,
+        updateRecoverySession: updateRecoverySession,
+        authenticatedFetch: authenticatedFetch,
         logout: logout,
         confirmLogout: confirmLogout,
         closeLogoutModal: closeLogoutModal,

@@ -2436,10 +2436,10 @@
         document.querySelector('#f-status option[value="disabled"]').disabled = false;
         document.getElementById("f-password").value = "";
         document.getElementById("f-confirm-password").value = "";
-        document.getElementById("f-password-label").textContent = "Password";
+        document.getElementById("f-password-label").textContent = "Temporary password";
         document.getElementById("f-password-hint").textContent =
-          "Minimum 6 characters";
-        document.getElementById("f-password").placeholder = "Enter password";
+          "Minimum 6 characters. Emailed with the username; expires in 20 minutes. The user must change it at first login.";
+        document.getElementById("f-password").placeholder = "Enter temporary password";
         document.getElementById("f-lastlogin-row").style.display = "none";
         document.getElementById("add-form-error").style.display = "none";
         new bootstrap.Modal(document.getElementById("addUserModal")).show();
@@ -2656,7 +2656,7 @@
             }
 
             // Backend API — uses Admin SDK so current session is not replaced
-            await apiCall("POST", "/api/fm/users", {
+            const created = await apiCall("POST", "/api/fm/users", {
               fullName: fn,
               username: un,
               email: em,
@@ -2666,7 +2666,7 @@
               permissions: [],
             });
 
-            utils.showToast("Field Operator created successfully", "success");
+            utils.showToast(created.message, created.emailSent === false ? "warning" : "success");
           }
 
           bootstrap.Modal.getInstance(

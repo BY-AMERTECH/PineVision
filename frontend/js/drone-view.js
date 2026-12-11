@@ -321,7 +321,7 @@ function transitionTo(newStatus) {
 // ── Backend API ───────────────────────────────────────────────
 
 async function apiPrepare() {
-    const resp = await fetch(`${API_BASE}/api/drone/prepare`, {
+    const resp = await auth.authenticatedFetch(`${API_BASE}/api/drone/prepare`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         signal:  AbortSignal.timeout(15_000),
@@ -331,7 +331,7 @@ async function apiPrepare() {
 }
 
 async function apiConnect(rtmpUrl) {
-    const resp = await fetch(`${API_BASE}/api/drone/connect`, {
+    const resp = await auth.authenticatedFetch(`${API_BASE}/api/drone/connect`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify({ rtmp_url: rtmpUrl }),
@@ -342,7 +342,7 @@ async function apiConnect(rtmpUrl) {
 }
 
 async function apiStatus(path) {
-    const resp = await fetch(
+    const resp = await auth.authenticatedFetch(
         `${API_BASE}/api/drone/status?path=${encodeURIComponent(path)}`,
         { signal: AbortSignal.timeout(5_000) },
     );
@@ -350,7 +350,7 @@ async function apiStatus(path) {
 }
 
 async function apiStartDetection(hlsUrl, blockId, userId, fps = 2) {
-    const resp = await fetch(`${API_BASE}/api/drone/start-detection`, {
+    const resp = await auth.authenticatedFetch(`${API_BASE}/api/drone/start-detection`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hls_url: hlsUrl, block_id: blockId, user_id: userId, fps }),
@@ -360,7 +360,7 @@ async function apiStartDetection(hlsUrl, blockId, userId, fps = 2) {
 }
 
 async function apiStopDetection(blockId, scanId, userId) {
-    const resp = await fetch(`${API_BASE}/api/drone/stop-detection`, {
+    const resp = await auth.authenticatedFetch(`${API_BASE}/api/drone/stop-detection`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ block_id: blockId, scan_id: scanId, user_id: userId }),
@@ -709,7 +709,7 @@ async function stopDetection() {
 //      - Bboxes displayed via video.currentTime lookup
 
 async function apiUploadVideo(formData) {
-    const resp = await fetch(`${API_BASE}/api/drone/upload-video`, {
+    const resp = await auth.authenticatedFetch(`${API_BASE}/api/drone/upload-video`, {
         method: 'POST',
         body:   formData,
         signal: AbortSignal.timeout(900_000),
@@ -898,7 +898,7 @@ async function loadManifestAndPlay(scanData) {
 
     let manifest;
     try {
-        const resp = await fetch(
+        const resp = await auth.authenticatedFetch(
             `${API_BASE}/api/drone/scan/${DRONE_STATE.scanId}/manifest`,
             { signal: AbortSignal.timeout(30_000) },
         );
